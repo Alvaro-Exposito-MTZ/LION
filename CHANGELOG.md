@@ -53,7 +53,9 @@ with 0.2.0 don't load.
   the physical noise model by default, with photon counting and cross-talk
   (#248, #256); LIDC-IDRI resampled to one pixel spacing (#264); the
   experiments run on the measured 2DeteCT data (#255); the 2DeteCT benchmark
-  paper's experiments (`deteCT_benchmark`, #335).
+  paper's experiments (`deteCT_benchmark`, #335); the 2DeteCT data record's
+  `lava_area_px`, the lava stones found in each slice, to select slices with
+  `query` (`find_lava_stones.py`; threshold not validated).
 - **Documentation** (#348–#384): a docstring for every public definition; the
   site (https://cat-imaging.github.io/LION/) with 14 tutorials (the last on
   operators other than CT and sparse recovery), the API reference, "Methods

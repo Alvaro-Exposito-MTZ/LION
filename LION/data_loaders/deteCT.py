@@ -89,7 +89,8 @@ class deteCT(LIONDataset):
         - ``flat_field_correction``, ``dark_field_correction``,
           ``log_transform``: of the raw projections (True);
         - ``query``: a pandas query of the data record, to select slices (e.g.
-          "detector==1"; "": all);
+          "detector==1", or "lava_area_px == 0" for the slices with no lava
+          stones found; "": all);
         - ``add_noise``: add noise to the sinograms (False), with
           ``noise_params`` (``noise_parameters()``);
         - ``operator_params``: the geometry: 2DeteCT's
