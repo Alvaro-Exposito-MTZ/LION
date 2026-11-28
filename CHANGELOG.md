@@ -105,6 +105,10 @@ Among them: saving parameters (#219), PSNR/SSIM with batch size 1 (#220),
 conjugate gradient stopping (#222), the 2DeteCT splits (#245), LIDC-IDRI
 patients left out (#249), validation keeping the best model for scores
 (#247), `DebiasOp` (#275).
+- The 2DeteCT preprocessing skipped a slice's mode folder if the folder
+  existed, so a run stopped halfway through a folder left it without some
+  files (e.g. `segmentation.npy`) for good. It now checks the files, and
+  running it again completes the folder.
 
 ### Removed
 
