@@ -4,8 +4,8 @@
 #
 # Author  : Ander Biguri
 # =============================================================================
-"""Find the lava stones in each 2DeteCT slice, for the ``lava_area_px`` column
-of the data record.
+"""Find the lava stones in each 2DeteCT slice, for the ``lava_pixels`` and
+``has_lava`` columns of the data record.
 
 Lava stones are in all three sample mixes and are much denser than the fruit
 and nuts. The reference segmentation has no class for them (its highest label,
@@ -15,19 +15,20 @@ and nuts. The reference segmentation has no class for them (its highest label,
    pixels (segmentation label 4) of ``--calibration-slices`` random slices,
    unless ``--threshold`` is given;
 2. in each slice, the object pixels above it, with specks removed (a
-   binary opening, scipy's default structure); ``lava_area_px`` is the area of the blobs of at least
-   ``--min-area`` pixels (0: no lava found).
+   binary opening, scipy's default structure); ``lava_pixels`` is the area
+   of the blobs of at least ``--min-area`` pixels, and ``has_lava`` is
+   ``lava_pixels > 0``.
 
 The threshold is not validated: it has not been checked by eye on the slices.
-The column of the data record was made with threshold 0.003884 (Otsu's, seed
+The columns of the data record were made with threshold 0.003884 (Otsu's, seed
 0) and min area 30.
 
 Usage::
 
     python LION/data_loaders/2deteCT/find_lava_stones.py                # report
-    python LION/data_loaders/2deteCT/find_lava_stones.py --write-record # and write the column
+    python LION/data_loaders/2deteCT/find_lava_stones.py --write-record # and write the columns
 
-``--write-record`` writes ``lava_area_px`` into this folder's
+``--write-record`` writes both columns into this folder's
 ``default_data_records.csv`` and the processed dataset's copy, which the
 loader reads.
 """
@@ -114,8 +115,9 @@ def main():
             tqdm(pool.imap(lava_area, jobs, chunksize=4), total=len(jobs), unit="slice")
         )
 
-    record["lava_area_px"] = areas
-    n_free = int((record["lava_area_px"] == 0).sum())
+    record["lava_pixels"] = areas
+    record["has_lava"] = record["lava_pixels"] > 0
+    n_free = int((~record["has_lava"]).sum())
     print(f"{n_free} of {len(record)} slices with no lava found")
     if a.write_record:
         for path in (RECORD, processed / "default_data_records.csv"):
