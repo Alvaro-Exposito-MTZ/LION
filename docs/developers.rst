@@ -201,6 +201,18 @@ every case: a docstring (its arguments, its paper, where it deviates), a
 ``cite()`` if it comes from a paper, one test of the feature, and a line in
 :doc:`methods`. The API reference finds new modules by itself.
 
+**A method from a paper is up to three pieces**, and each is added on its own:
+a **model** (the network), a **solver** (how a model is trained) and a
+**reconstructor** (how a trained model reconstructs). A paper may add one, two
+or all three. Noise2Inverse is a solver, and trains any LION model. LPD is a
+model, trained by the supervised solver. The adversarial regulariser is all
+three: its network, its training and its reconstruction. Keep them separate, so
+each also works with what LION already has (e.g. a new solver training another
+paper's model). A model says which dimensions it supports (2D, 3D; `#429
+<https://github.com/cat-imaging/LION/issues/429>`_). New methods are proposed
+with the "New method" issue form, and listed in `#408
+<https://github.com/cat-imaging/LION/issues/408>`_.
+
 A model
 ~~~~~~~
 
