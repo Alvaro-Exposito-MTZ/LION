@@ -47,6 +47,8 @@ RECORD = pathlib.Path(__file__).resolve().parent / "default_data_records.csv"
 
 
 def load(processed, slice_identifier):
+    """The mode2 reconstruction (float32) and the reference segmentation of
+    one slice of the processed dataset."""
     folder = processed / slice_identifier / "mode2"
     return (
         np.load(folder / "reconstruction.npy").astype(np.float32),
@@ -55,6 +57,9 @@ def load(processed, slice_identifier):
 
 
 def object_values(args):
+    """The reconstruction values of a slice's object pixels (segmentation
+    label 4). ``args``: (processed folder, slice identifier), for
+    ``Pool.map``."""
     rec, seg = load(*args)
     return rec[seg == OBJECT_LABEL]
 
@@ -72,6 +77,10 @@ def otsu(values, bins=2048):
 
 
 def lava_area(args):
+    """The lava area of one slice, in pixels: object pixels brighter than
+    the threshold, opened to remove specks, in blobs of at least
+    ``min_area`` pixels. ``args``: (processed folder, slice identifier,
+    threshold, min_area), for ``Pool.imap``."""
     processed, slice_identifier, threshold, min_area = args
     rec, seg = load(processed, slice_identifier)
     bright = ndimage.binary_opening((seg == OBJECT_LABEL) & (rec > threshold))
@@ -81,6 +90,9 @@ def lava_area(args):
 
 
 def main():
+    """Finds the threshold (unless given) and the lava area of every slice,
+    and reports them; with ``--write-record``, writes the columns (see the
+    module's docstring)."""
     from tqdm import tqdm
 
     from LION.utils import paths
