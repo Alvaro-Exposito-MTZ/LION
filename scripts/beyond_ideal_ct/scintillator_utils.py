@@ -63,12 +63,14 @@ def solve_kernel(h_conv_h):
 
 
 class Deconvolve1D:
-    """Deconvolve the data in Fourier space using a point-response function."""
+    """Deconvolve the data in Fourier space using a point-response function.
+    eps > 0 gives a Wiener filter; eps = 0 is the inverse filter."""
 
-    def __init__(self, prf, padding=20):
+    def __init__(self, prf, padding=20, eps=0):
         assert prf.ndim == 1
         self.prf = prf
         self.padding = padding
+        self.eps = eps
         self._otf = None
         self._otf_shape = None
         self._fact = None
@@ -82,7 +84,7 @@ class Deconvolve1D:
         if self._otf_shape is None or im.shape != self._otf_shape:
             self._otf = fft(self.prf, im.shape[0])
             self._otf_shape = im.shape
-            self._fact = np.conj(self._otf) / (np.abs(self._otf) ** 2)
+            self._fact = np.conj(self._otf) / (np.abs(self._otf) ** 2 + self.eps)
 
         out = np.real(ifft(fft(im) * self._fact))
         out = np.roll(out, shift=self.prf.shape[0] // 2, axis=0)

@@ -1,3 +1,9 @@
+# =============================================================================
+# This file is part of LION library
+# License : GPL-3
+#
+# Author  : Alvaro Exposito Martinez
+# =============================================================================
 # 1D PRF estimation and deconvolution of 2DeteCT sinograms.
 # Based on 2detect.ipynb from Graas & Lucka (2025),
 # https://github.com/adriaangraas/scintillatordecorrelator
