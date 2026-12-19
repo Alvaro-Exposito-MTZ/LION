@@ -10,24 +10,34 @@ from __future__ import annotations
 
 from typing import Literal
 
+import copy
+
 import torch
 
-from LION.operators.ct.ct_geometry import Geometry, check_geometry
+from LION.operators.ct import _tigre
+from LION.operators.ct.ct_geometry import Geometry, check_ct_backend, check_geometry
 from LION.operators.Operator import Operator
 from LION.utils.common_primitives import DeviceLikeType
-from LION.utils.tomosipo_import import import_tomosipo
 
 
 class CTProjectionOp(Operator):
-    """The CT projection operator of ``geometry`` (tomosipo) and its adjoint,
-    the backprojection, on ``device`` (LION's if None). ``backend``: "tomosipo"
-    (the only one). Its default reconstruction is FDK; ``autograd()`` gives
-    tomosipo's autograd versions of it and its adjoint."""
+    """The CT projection operator of ``geometry`` and its adjoint, the
+    backprojection, on ``device`` (LION's if None).
+
+    ``backend``: the library that computes them, "tigre" (LION's default) or
+    "tomosipo"; None: the geometry's (``geometry.backend``). A backend given
+    here is written in the geometry, so records say which one made a result.
+    Both give the same layout: images ``(1, H, W)``, sinograms
+    ``(1, angles, detectors)``.
+
+    Calling the operator, ``op(x)``, and ``adjoint`` compute without autograd;
+    ``autograd()`` gives a copy whose calls are differentiable. Its default
+    reconstruction is FDK."""
 
     def __init__(
         self,
         geometry: Geometry,
-        backend: Literal["tomosipo"] = "tomosipo",
+        backend: Literal["tigre", "tomosipo"] | None = None,
         device: DeviceLikeType | None = None,
     ):
         super().__init__(device=device)
@@ -35,70 +45,53 @@ class CTProjectionOp(Operator):
             raise ValueError(
                 "Input geometry is not of class LION.operators.ct.ct_geometry.Geometry"
             )
+        if backend is not None:
+            geometry.backend = check_ct_backend(backend)
         check_geometry(geometry)
         self.geometry = geometry
-        self.backend = backend
-        if backend == "tomosipo":
-            # Wrap the tomosipo operator
-            ts = import_tomosipo("tomosipo", "CTProjectionOp")
+        self.backend = geometry.backend
+        if self.backend == "tomosipo":
+            from LION.operators.ct import _tomosipo
 
-            if geometry.mode == "fan":
-                vg = ts.volume(
-                    shape=geometry.image_shape,
-                    size=geometry.image_size,
-                    pos=geometry.image_pos,
-                )
-                pg = ts.cone(
-                    angles=geometry.angles,
-                    shape=geometry.detector_shape,
-                    size=geometry.detector_size,
-                    src_orig_dist=geometry.dso,
-                    src_det_dist=geometry.dsd,
-                )
-            elif geometry.mode == "parallel":
-                vg = ts.volume(
-                    shape=geometry.image_shape,
-                    size=geometry.image_size,
-                    pos=geometry.image_pos,
-                )
-                pg = ts.parallel(
-                    angles=geometry.angles,
-                    shape=geometry.detector_shape,
-                    size=geometry.detector_size,
-                )
-            else:
-                raise ValueError(
-                    "Geometry mode not understood, has to be 'fan' or 'parallel'"
-                )
-            self._ts = ts.operator(vg, pg)
+            self._ts = _tomosipo.tomosipo_operator(geometry)
         else:
-            raise ValueError(
-                f"Backend {backend} not supported. "
-                "Currently only 'tomosipo' is supported."
-            )
+            self._tigre_geo, self._tigre_angles = _tigre.tigre_geometry(geometry)
 
     def __call__(self, x: torch.Tensor, out=None) -> torch.Tensor:
-        """The projections (sinogram) of the image ``x``. ``out``: where to
-        write them (for tomosipo's ``to_autograd``)."""
-        return self._ts._fp(x, out=out)
+        """The projections (sinogram) of the image(s) ``x``. ``out``: where
+        to write them."""
+        sino = self.forward(x)
+        if out is None:
+            return sino
+        return out.copy_(sino)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """The projections (sinogram) of the image ``x``. Call the operator,
-        ``op(x)``, rather than this method (as for torch modules)."""
-        return self._ts._fp(x)
+        """The projections (sinogram) of the image(s) ``x``. Call the
+        operator, ``op(x)``, rather than this method (as for torch modules)."""
+        if self.backend == "tomosipo":
+            from LION.operators.ct import _tomosipo
+
+            return _tomosipo.project(self, x)
+        return _tigre.Ax(self, x)
 
     def adjoint(self, y: torch.Tensor) -> torch.Tensor:
         """The backprojection of the projections ``y``."""
-        return self._ts._bp(y)
+        if self.backend == "tomosipo":
+            from LION.operators.ct import _tomosipo
 
-    def autograd(self):
-        """tomosipo's autograd wrappers of the (tomosipo) operator and its
-        adjoint, on batches."""
-        ts = import_tomosipo("tomosipo.torch_support", "CTProjectionOp.autograd")
-        return (
-            ts.to_autograd(self._ts, num_extra_dims=1),
-            ts.to_autograd(self._ts.T, num_extra_dims=1),
-        )
+            return _tomosipo.backproject(self, y)
+        return _tigre.Atb(self, y)
+
+    def autograd(self) -> "CTProjectionOp":
+        """A copy of this operator whose calls, ``op(x)`` and
+        ``op.adjoint(y)``, are differentiable: TIGRE's autograd functions
+        (``AXFunction``, ``ATBFunction``), whose gradients are the matched
+        backprojection and the projection (tomosipo's ``to_autograd`` with that
+        backend). ``fdk`` with it is differentiable too. With inputs that need
+        no gradients, nothing is recorded and it costs what ``op`` costs."""
+        op = copy.copy(self)
+        op.differentiable = True
+        return op
 
     def default_reconstruction_fn(self):
         """``fdk``: FDK (fan or cone beam) or FBP (parallel beam), clipped at 0."""
@@ -106,28 +99,13 @@ class CTProjectionOp(Operator):
 
         return fdk
 
-    def __getattr__(self, name: str):
-        """Delegate attribute access to the underlying tomosipo operator."""
-        # nn.Module first (registered parameters, buffers, submodules)
-        try:
-            return super().__getattr__(name)
-        except AttributeError:
-            pass
-        # Look _ts up directly: if it is not set yet (during __init__, copy or
-        # unpickling), self._ts would call __getattr__ again and recurse forever.
-        ts_op = self.__dict__.get("_ts")
-        if ts_op is None:
-            raise AttributeError(
-                f"'{type(self).__name__}' object has no attribute '{name}'"
-            )
-        return getattr(ts_op, name)
-
     @property
     def domain_shape(self) -> tuple[int, ...]:
         """Return the shape of the volume domain."""
-        return self._ts.domain_shape
+        return tuple(int(n) for n in self.geometry.image_shape)
 
     @property
     def range_shape(self) -> tuple[int, ...]:
         """Return the shape of the projection range."""
-        return self._ts.range_shape
+        n_v, n_u = (int(n) for n in self.geometry.detector_shape)
+        return (n_v, len(self.geometry.angles), n_u)

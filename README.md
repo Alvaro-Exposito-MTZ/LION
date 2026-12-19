@@ -3,7 +3,7 @@
 [![All Contributors](https://img.shields.io/badge/all_contributors-13-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 [![PyTorch](https://img.shields.io/badge/PyTorch-%23EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![Docs](https://img.shields.io/badge/docs-online-blue)](https://cambridgecia.github.io/LION/)
+[![Docs](https://img.shields.io/badge/docs-online-blue)](https://cat-imaging.github.io/LION/)
 [![Code Style](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 LION is a PyTorch library for learned reconstruction in tomography and other
@@ -22,7 +22,7 @@ needs to be repeated and compared:
 - **publishing** a trained model as a package anyone can load, test or train
   again.
 
-**Documentation: https://cambridgecia.github.io/LION/** (tutorials, the
+**Documentation: https://cat-imaging.github.io/LION/** (tutorials, the
 methods in LION, the API reference).
 
 LION is approaching its first release (v1.0); until then its API may change.
@@ -30,7 +30,7 @@ LION is approaching its first release (v1.0); until then its API may change.
 ## Install
 
 ```bash
-git clone https://github.com/CambridgeCIA/LION.git
+git clone https://github.com/cat-imaging/LION.git
 cd LION
 conda env create --file=env_base.yml --name=lion   # or another name
 conda activate lion
@@ -39,10 +39,36 @@ pip install .
 
 With mamba, use `mamba env create --file=env_base.yml --name=lion` and `mamba activate lion` instead.
 
+This installs the latest code (`main`). For a release, check out its tag before installing, e.g. `git checkout v0.3.0` (releases and their changes: [CHANGELOG.md](CHANGELOG.md)).
+
 Everything compiled, torch included, comes from conda (`env_base.yml`), so all of it uses the same C++ runtime. Don't install torch with pip on top: a pip torch loads the system's C++ runtime, and conda's libraries (scipy, ...) then fail with `CXXABI_... not found` on machines with an older system. Create the environment fresh from `env_base.yml` rather than updating an old one.
 
 - **CUDA version**: set by `cuda-version` in `env_base.yml` (12.9). Any CUDA 12 driver runs it (`nvidia-smi` shows the driver's CUDA version).
 - **No GPU on the machine where you create the environment** (e.g. a login node): conda cannot see a CUDA driver and refuses `pytorch-gpu`. Tell it which CUDA to assume: `CONDA_OVERRIDE_CUDA=12.9 conda env create --file=env_base.yml --name=lion`.
+
+**CT backends.** LION computes CT projections with [TIGRE](https://github.com/CERN/TIGRE) (3.3.3), which `pip install .` installs on Linux (x86-64, and ARM64 such as Grace Hopper) and Windows x86-64 from TIGRE's prebuilt wheels: they include the CUDA runtime, so an NVIDIA driver is all they need. Elsewhere, build TIGRE from source with the CUDA toolkit (`nvcc`); it isn't on PyPI (`pip install tigre` installs another package):
+
+```bash
+pip install "tigre @ git+https://github.com/CERN/TIGRE.git@v3.3.3"
+```
+
+Records say which backend made a result, and loading uses it again. TIGRE's own algorithms run on LION's data with `tigre_algorithm`, e.g. `tigre_algorithm("ossart", sino, geometry, niter=50)` (from `LION.operators.ct`).
+
+### Optional: the tomosipo/ASTRA backend
+
+LION can also compute CT projections with [tomosipo](https://github.com/ahendriksen/tomosipo) and [ASTRA](https://github.com/astra-toolbox/astra-toolbox), e.g. to reproduce results made with LION 0.2 (which used them). They are not installed by default, and LION doesn't maintain them: tomosipo and ts_algorithms have had no release for a while, so this backend may break with newer packages, and TIGRE is the one LION is tested and developed with. To install it, in LION's environment:
+
+```bash
+conda install -c astra-toolbox -c conda-forge "astra-toolbox>=2.3.1"   # Linux and Windows x86-64 only
+pip install "pip<=25.2"   # tomosipo and ts_algorithms use `setup.py install`, which pip 25.3 dropped
+pip install ".[tomosipo]"
+```
+
+Then choose it per geometry or operator:
+
+```python
+geometry.backend = "tomosipo"   # "tigre" by default; or CTProjectionOp(geometry, backend="tomosipo")
+```
 
 To develop LION, install it editable with the development tools, and the pre-commit hooks (Black formatting):
 
@@ -76,11 +102,11 @@ solver.train(100)
 solver.save_final_results()  # the weights, and the records to train it again
 ```
 
-Then evaluate and compare it (`LION.evaluation`), reconstruct with it (`LION.reconstructors`) or publish it (`LION.package`): the [tutorials](https://cambridgecia.github.io/LION/tutorials/index.html) go through each, and [`scripts/example_scripts`](scripts/example_scripts) has complete scripts, one feature each.
+Then evaluate and compare it (`LION.evaluation`), reconstruct with it (`LION.reconstructors`) or publish it (`LION.package`): the [tutorials](https://cat-imaging.github.io/LION/tutorials/index.html) go through each, and [`scripts/example_scripts`](scripts/example_scripts) has complete scripts, one feature each.
 
 ## Data and results
 
-LION finds datasets in `LION_DATA_PATH`; set it, e.g. in your `.bashrc`: `export LION_DATA_PATH=/path/to/Datasets`. The supported datasets are LIDC-IDRI and 2DeteCT: [how to download and prepare them](https://cambridgecia.github.io/LION/datasets.html).
+LION finds datasets in `LION_DATA_PATH`; set it, e.g. in your `.bashrc`: `export LION_DATA_PATH=/path/to/Datasets`. The supported datasets are LIDC-IDRI and 2DeteCT: [how to download and prepare them](https://cat-imaging.github.io/LION/datasets.html).
 
 `LION_RESULTS_PATH` (optional) is where results go when no folder is given. Paths inside either folder are written relative to it in LION's saved files, so the files mean the same on any machine.
 
@@ -115,7 +141,7 @@ On machines with several GPUs where only one may be used, the most robust option
 | `scripts/` | Example scripts, and scripts that reproduce papers |
 | `docs/` | The documentation site |
 
-Which methods LION has, and their papers: [Methods in LION](https://cambridgecia.github.io/LION/methods.html). How models record their making, and how to make them again: [Records](https://cambridgecia.github.io/LION/records.html).
+Which methods LION has, and their papers: [Methods in LION](https://cat-imaging.github.io/LION/methods.html). How models record their making, and how to make them again: [Records](https://cat-imaging.github.io/LION/records.html).
 
 ## Not only CT
 
@@ -129,11 +155,11 @@ LION's general code uses general words, as an operator can be anything. For CT, 
 | range (`op.range_shape`), measurements | the sinogram |
 | the operator's default reconstruction | FDK |
 
-So a CT model is made from its geometry, e.g. `LPD(geometry)`, and a solver takes `operator_params=geometry`. [More about operators](LION/operators/_README.rst); [a tutorial with another operator](https://cambridgecia.github.io/LION/tutorials/d14_beyond_ct.html).
+So a CT model is made from its geometry, e.g. `LPD(geometry)`, and a solver takes `operator_params=geometry`. [More about operators](LION/operators/_README.rst); [a tutorial with another operator](https://cat-imaging.github.io/LION/tutorials/d14_beyond_ct.html).
 
 ## Contributing
 
-Read the [developer guide](https://cambridgecia.github.io/LION/developers.html) for how LION is built and what a new model, solver or operator needs, and the [contributor guide](contributor-guide.md) for the conventions the code follows. Run the tests with `pytest pytests/`; tests that need CUDA or tomosipo/ASTRA are skipped on machines without them, and the same tests run on every pull request.
+Read the [developer guide](https://cat-imaging.github.io/LION/developers.html) for how LION is built and what a new model, solver or operator needs, and the [contributor guide](contributor-guide.md) for the conventions the code follows. Run the tests with `pytest pytests/`; tests that need CUDA, tomosipo/ASTRA (`.[tomosipo]`) or TIGRE are skipped on machines without them, and the same tests run on every pull request.
 
 ## Citing LION
 
@@ -152,7 +178,7 @@ GitHub's "Cite this repository" button gives the same, from `CITATION.cff`.
 
 ## Licence
 
-LION is released under the GNU General Public License v3 (GPL-3), see [LICENSE.txt](LICENSE.txt). It has to be: its CT backend, [ASTRA](https://github.com/astra-toolbox/astra-toolbox) and [tomosipo](https://github.com/ahendriksen/tomosipo), are GPL-3.
+LION is released under the GNU General Public License v3 (GPL-3), see [LICENSE.txt](LICENSE.txt). Its optional tomosipo backend, [ASTRA](https://github.com/astra-toolbox/astra-toolbox) and [tomosipo](https://github.com/ahendriksen/tomosipo), is GPL-3 too.
 
 ## Contributors
 

@@ -6,15 +6,17 @@
 # =============================================================================
 """CT tools, the CT projection operator and FDK/FBP.
 
-Tests marked ``tomosipo`` need tomosipo/astra with CUDA and are skipped otherwise.
+Tests marked ``tomosipo`` need tomosipo/astra with CUDA, and those marked
+``tigre`` TIGRE with CUDA; they are skipped otherwise.
 """
 
+import copy
 
 import numpy as np
 import pytest
 import torch
 
-from LION.operators.ct import fdk
+from LION.operators.ct import CTProjectionOp, fdk
 from LION.operators.ct.ct_geometry import Geometry
 from LION.operators.ct.ct_utils import (
     DEFAULT_MASS_ATTENUATION,
@@ -24,12 +26,6 @@ from LION.operators.ct.ct_utils import (
     sinogram_add_noise,
 )
 from pytests.helpers import dotproduct_adjointness_test
-
-try:
-    from tomosipo.torch_support import to_autograd
-except Exception:  # the tests using it are skipped by the marker in that case
-    to_autograd = None
-
 
 # --------------------------------------------------------------------------
 # Noise
@@ -148,35 +144,17 @@ HU = [-1000, -950, -800, -750, -400, -150, -50, 0, 100, 150, 200, 300, 500]
 # CTProjectionOp
 
 
-@pytest.mark.tomosipo
-def test_ct_autograd_op_forward_and_backward():
-    """Check that to_autograd wraps the CT operator correctly and supports backprop."""
-    geometry = Geometry.default_parameters()
-    operator = geometry.make_operator()
-    autograd_operator = to_autograd(operator)
-
-    torch.manual_seed(0)
-    input_tensor = torch.randn(*geometry.image_shape, requires_grad=True)
-
-    output_tensor = autograd_operator(input_tensor)
-
-    assert isinstance(output_tensor, torch.Tensor)
-    assert output_tensor.requires_grad
-    assert input_tensor.grad is None
-
-    output_tensor.mean().backward()
-
-    assert input_tensor.grad is not None
-    assert isinstance(input_tensor.grad, torch.Tensor)
-    assert input_tensor.grad.shape == input_tensor.shape
-    assert torch.isfinite(input_tensor.grad).all()
+BACKENDS = [
+    pytest.param("tigre", marks=pytest.mark.tigre),
+    pytest.param("tomosipo", marks=pytest.mark.tomosipo),
+]
 
 
-@pytest.mark.tomosipo
-def test_ct_op_adjointness():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_ct_op_adjointness(backend):
     """Test CT operator adjoint property."""
     geometry = Geometry.default_parameters()
-    operator = geometry.make_operator()
+    operator = CTProjectionOp(geometry, backend=backend)
 
     # Check the default operator shapes
     assert operator.domain_shape == (1, 512, 512)
@@ -184,8 +162,8 @@ def test_ct_op_adjointness():
 
     test_volume = torch.rand(*operator.domain_shape)
     test_projection = torch.rand(*operator.range_shape)
-    # Note: tomosipo implementation uses an accelerated method that is not
-    # exactly adjoint, so we use looser tolerances here.
+    # Note: both backprojections are not exactly the projection's adjoint
+    # (1-2% on this geometry), so we use looser tolerances here.
     dotproduct_adjointness_test(
         operator,
         test_volume,
@@ -197,6 +175,22 @@ def test_ct_op_adjointness():
 
 # --------------------------------------------------------------------------
 # FDK / FBP
+
+
+def test_parker_weights_count_each_ray_once():
+    """Parker weights (TIGRE's) are between 0 and 1, and on a short fan-beam
+    scan each detector column's weights, times the angular step, add up to pi:
+    every ray counts once."""
+    from LION.operators.ct.fdk import _parker_weights
+
+    n_u, du, dsd = 128, 0.8, 1536.0
+    delta = np.arctan((n_u / 2 - 0.5) * du / dsd)  # half the fan angle
+    for extra in (0.0, 0.3):
+        angles = np.linspace(0, np.pi + 2 * delta + extra + 1e-9, 2000)
+        w = _parker_weights(angles, n_u, du, dsd, 1.0)
+        assert w.shape == (2000, n_u) and np.all((w >= 0) & (w <= 1))
+        step = angles[1] - angles[0]
+        np.testing.assert_allclose(w.sum(axis=0) * step, np.pi, rtol=1e-2)
 
 
 def fan_geometry():
@@ -232,11 +226,11 @@ def phantom(geometry):
     return disk.reshape(1, 1, H, W).cuda()
 
 
-@pytest.mark.tomosipo
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("geometry", GEOMETRIES, ids=GEOMETRY_IDS)
-def test_reconstructs_both_geometries(geometry):
+def test_reconstructs_both_geometries(geometry, backend):
     x = phantom(geometry)
-    op = geometry.make_operator()
+    op = CTProjectionOp(copy.deepcopy(geometry), backend=backend)
     sino = op(x[0]).unsqueeze(0)
     recon = fdk(sino, op)
     assert recon.shape == x.shape
@@ -246,12 +240,15 @@ def test_reconstructs_both_geometries(geometry):
 @pytest.mark.tomosipo
 @pytest.mark.parametrize("geometry", GEOMETRIES, ids=GEOMETRY_IDS)
 def test_differentiable_matches_default(geometry):
+    """With tomosipo, whose FDK steps (ts_algorithms') it checks one by one."""
+    geometry = copy.deepcopy(geometry)
+    geometry.backend = "tomosipo"
     op = geometry.make_operator()
     sino = op(phantom(geometry)[0]).unsqueeze(0)
     sino = sino + 0.1 * torch.randn_like(sino)
     for clip in (False, True):
         torch.testing.assert_close(
-            fdk(sino, op, clip=clip, differentiable=True),
+            fdk(sino.clone().requires_grad_(), op.autograd(), clip=clip).detach(),
             fdk(sino, op, clip=clip),
             rtol=1e-4,
             atol=1e-4,
@@ -266,21 +263,21 @@ def test_differentiable_matches_default(geometry):
     from ts_algorithms.fbp import filter_sino
     from ts_algorithms.fdk import fdk_weigh_projections
 
-    from LION.operators.ct.fdk import _is_cone_beam
+    from LION.operators.ct._tomosipo import is_cone_beam
 
     torch.manual_seed(0)
     op = geometry.make_operator()
     y = torch.randn(1, *op.range_shape, device="cuda", requires_grad=True)
     x = torch.randn(1, *op.domain_shape, device="cuda")
-    Ly = fdk(y, op, clip=False, differentiable=True)
+    Ly = fdk(y, op.autograd(), clip=False)
     (grad,) = torch.autograd.grad(Ly, y, grad_outputs=x)
 
     with torch.no_grad():
         z = y[0].detach()
-        if _is_cone_beam(op):
-            z = fdk_weigh_projections(op, z, overwrite_y=False)
+        if is_cone_beam(op):
+            z = fdk_weigh_projections(op._ts, z, overwrite_y=False)
         z = filter_sino(z, overwrite_y=False)  # F(W(y))
-        Bz = op.T(z)
+        Bz = op.adjoint(z)
         Ax = op(x[0])
     # the constant, and a check that fdk is c * B(F(W(y)))
     c = torch.sum(Ly[0].detach() * Bz) / torch.sum(Bz * Bz)
@@ -297,19 +294,20 @@ def test_differentiable_matches_default(geometry):
     assert abs(actual - expected) <= 1e-4 * scale
 
 
-@pytest.mark.tomosipo
-def test_deepfusionbp_single_view_backprojections_match_the_operator():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_deepfusionbp_single_view_backprojections_match_the_operator(backend):
     """The per-angle backprojectors are built from the LION geometry: summed over
     the angles they give the CT operator's backprojection."""
     from LION.models.learned_fbp.DeepFusionBP import single_back_projections
 
     geometry = fan_geometry()
     geometry.angles = geometry.angles[::10]  # sparse view: 9 angles
+    geometry.backend = backend
     op = geometry.make_operator()
     sino = torch.rand(2, 1, len(geometry.angles), geometry.detector_shape[1]).cuda()
     views = single_back_projections(geometry)(sino)  # (B, angles, H, W)
     assert views.shape == (2, len(geometry.angles), *geometry.image_shape[1:])
-    expected = torch.stack([op.T(s) for s in sino])  # (B, 1, H, W)
+    expected = torch.stack([op.adjoint(s) for s in sino])  # (B, 1, H, W)
     torch.testing.assert_close(
         views.sum(dim=1, keepdim=True), expected, rtol=1e-3, atol=1e-3
     )

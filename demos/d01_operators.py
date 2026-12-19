@@ -17,7 +17,7 @@ The words LION uses are general, as an operator can be anything: its
 **domain** is what it is applied to (here the image), its **range** what it
 gives (here the sinogram). Next: :doc:`d02_parameters_and_specs`.
 
-Needs a GPU: LION's CT operator projects with tomosipo and ASTRA.
+Needs a GPU: LION's CT operator projects with TIGRE.
 """
 
 # %%
@@ -124,8 +124,9 @@ for ax, (I0, y) in zip(axes, noisy.items()):
 # Reconstructions
 # ---------------
 # LION's CT reconstructions take the measurements and the operator (or its
-# geometry): FDK (filtered backprojection), SIRT and TV minimisation, all from
-# tomosipo's algorithms, all batched.
+# geometry): FDK (filtered backprojection), SIRT and TV minimisation, all
+# batched, and all on the operator, whichever library computes it (TIGRE by
+# default; ``geometry.backend = "tomosipo"`` for tomosipo).
 
 from LION.operators.ct import fdk, sirt, tv_min
 
@@ -154,10 +155,10 @@ x0 = op.default_reconstruction(y)
 # Training through the operator
 # -----------------------------
 # Unrolled models (LPD, LG, ...) differentiate through the operator.
-# ``op.autograd()`` gives the projection and backprojection as torch
-# autograd functions:
+# ``op.autograd()`` gives the same operator, whose projection ``A(x)`` and
+# backprojection ``A.adjoint(y)`` are differentiable:
 
-A, AT = op.autograd()  # on batches, (B, 1, H, W)
+A = op.autograd()  # on batches, (B, 1, H, W), or one image
 x = torch.zeros_like(image[None], requires_grad=True)  # a batch of one
 loss = ((A(x) - y[None]) ** 2).mean()
 loss.backward()

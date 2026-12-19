@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 import torch
 
 from LION.utils.common_primitives import DeviceLikeType
-from LION.utils.mrpro_import import import_mrpro
+from LION.utils.optional_import import import_optional
 
 
 def inverse_reconstruction(y: torch.Tensor, op: "Operator") -> torch.Tensor:
@@ -37,10 +37,20 @@ class Operator(torch.nn.Module, ABC):
     domains are not images, e.g. a wavelet synthesis's is its coefficients.
 
     A subclass defines ``forward``, ``__call__`` (``return self.forward(x)``),
-    ``adjoint``, ``domain_shape`` and ``range_shape``; ``autograd()`` if it can
-    be differentiated through; ``inverse`` if it has one;
+    ``adjoint``, ``domain_shape`` and ``range_shape``; ``differentiable =
+    True`` if torch differentiates it as it is, or ``autograd()`` if it can be
+    made differentiable; ``inverse`` if it has one;
     ``default_reconstruction_fn`` if it has a usual reconstruction. ``device``:
-    where it computes (None: unset; ``to_device`` moves it)."""
+    where it computes (None: unset; ``to_device`` moves it).
+
+    ``backend``: the library that computes the operator, for kinds that have
+    several (CT: "tigre", the default, or "tomosipo"); None for the others."""
+
+    #: The library that computes the operator (None: only one way, e.g. torch).
+    backend: str | None = None
+    #: Whether calls (``op(x)``, ``op.adjoint(y)``) build autograd graphs:
+    #: ``autograd()``'s operator, or one made only of torch operations.
+    differentiable: bool = False
 
     def __init__(self, device: DeviceLikeType | None = None):
         super().__init__()
@@ -65,31 +75,34 @@ class Operator(torch.nn.Module, ABC):
         measurements) to the domain (the images)."""
         raise NotImplementedError("Adjoint method must be implemented by subclasses.")
 
-    def autograd(self):
-        """The operator and its adjoint as torch autograd functions of batches,
-        ``(forward, adjoint)``: functions whose gradients torch knows (the
-        gradient of A is A^T, and of A^T is A), for models and solvers whose
-        gradients go through the operator (e.g. LPD, Sparse2Inverse).
+    def autograd(self) -> "Operator":
+        """The operator, with calls (``op(x)``, ``op.adjoint(y)``) that are
+        differentiable: torch knows their gradients (the gradient of A is A^T,
+        and of A^T is A), for models and solvers whose gradients go through the
+        operator (e.g. LPD, Sparse2Inverse). Use it as the operator itself::
 
-        An operator that can be differentiated defines it; the base class
-        raises, so one that can't isn't used there by mistake.
+            self.op = self.op.autograd()
 
-        - An operator torch can't differentiate (e.g. CT's, a tomosipo/astra
-          call) wraps itself, as ``CTProjectionOp`` does with tomosipo's
-          ``to_autograd``.
+        - An operator torch can't differentiate (e.g. CT's, a call to TIGRE or
+          tomosipo/astra) returns a copy of itself that goes through autograd
+          functions (``CTProjectionOp``: TIGRE's ``AXFunction`` and
+          ``ATBFunction``).
         - An operator made only of torch operations (no numpy, no external
-          library) is differentiated by torch as it is. If you know yours is,
-          say so::
+          library) is differentiable as it is: it says so with the class
+          attribute ``differentiable = True``, and this returns it.
 
-              def autograd(self):
-                  return self, self.adjoint
+        Others can't be used where gradients go through the operator: this
+        raises.
         """
+        if self.differentiable:
+            return self
         raise NotImplementedError(
             f"{type(self).__name__} has no autograd(): it can't be used where "
             "gradients go through the operator. If torch differentiates it as it "
-            "is (only torch operations), define autograd() returning "
-            "(self, self.adjoint); otherwise return its forward and adjoint as "
-            "torch autograd functions (as tomosipo's to_autograd does for CT)"
+            "is (only torch operations), set the class attribute "
+            "`differentiable = True`; otherwise define autograd() to return a copy "
+            "whose calls go through torch autograd functions (as CTProjectionOp "
+            "does with TIGRE's or tomosipo's)"
         )
 
     def default_reconstruction_fn(self):
@@ -164,8 +177,10 @@ def _mrpro_linear_op():
     LinearOperator, and mrpro is only imported when needed (like tomosipo)."""
     global _MrproLinearOp
     if _MrproLinearOp is None:
-        LinearOperator = import_mrpro(
-            "mrpro.operators.LinearOperator", "MrproLinearOp"
+        LinearOperator = import_optional(
+            "mrpro.operators.LinearOperator",
+            "MrproLinearOp",
+            "It is LION's MRI backend (mrpro): pip install mrpro.",
         ).LinearOperator
 
         class MrproLinearOp(LinearOperator):
