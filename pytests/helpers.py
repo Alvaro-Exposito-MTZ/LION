@@ -30,6 +30,8 @@ class ImageMatrixOp(Operator):
     ``range_shape`` is given (e.g. a sinogram-shaped ``(1, angles, detectors)``).
     """
 
+    differentiable = True  # plain torch: torch differentiates it as it is
+
     def __init__(self, A, domain_shape, range_shape=None):
         super().__init__()
         self.A = A
@@ -48,9 +50,6 @@ class ImageMatrixOp(Operator):
     def default_reconstruction_fn(self):  # the adjoint, per sample
         return adjoint_reconstruction
 
-    def autograd(self):  # plain torch: torch differentiates it as it is
-        return self, self.adjoint
-
     @property
     def domain_shape(self):
         return self._domain_shape
@@ -63,6 +62,8 @@ class ImageMatrixOp(Operator):
 class ScaleOp(Operator):
     """y = factor * x on images of ``shape``: an operator that keeps its
     arguments, so it can be written as a spec (unlike ImageMatrixOp's matrix)."""
+
+    differentiable = True  # plain torch: torch differentiates it as it is
 
     def __init__(self, factor, shape):
         super().__init__()
@@ -80,9 +81,6 @@ class ScaleOp(Operator):
 
     def default_reconstruction_fn(self):
         return adjoint_reconstruction
-
-    def autograd(self):  # plain torch: torch differentiates it as it is
-        return self, self.adjoint
 
     @property
     def domain_shape(self):
@@ -131,14 +129,16 @@ def small_gsd_noise_channel():
 
 
 def replace_fdk(monkeypatch, stand_in):
-    """Make LION's ``fdk`` compute ``stand_in(sino, op)``, e.g. without the CT
-    backend. Models keep ``fdk`` itself in their parameters (their initial
-    reconstruction), so its inside is replaced, not the name."""
+    """Make LION's ``fdk`` compute ``stand_in(sino, op)`` for each sample, e.g.
+    without the CT backend. Models keep ``fdk`` itself in their parameters
+    (their initial reconstruction), so its inside is replaced, not the name."""
     import importlib
 
     fdk_module = importlib.import_module("LION.operators.ct.fdk")
     monkeypatch.setattr(
-        fdk_module, "batched_reconstruction", lambda fn, sino, op: stand_in(sino, op)
+        fdk_module,
+        "_fdk_sample",
+        lambda op, y, parker: stand_in(y, op),
     )
 
 
@@ -164,6 +164,8 @@ class IdentityStandIn(Operator):
     """A stand-in operator that is the identity on ``shape``, with autograd
     (for solvers whose gradients go through the operator), without CT."""
 
+    differentiable = True  # plain torch: torch differentiates it as it is
+
     def __init__(self, shape=(1, 16, 16)):
         super().__init__()
         self.shape = tuple(shape)
@@ -176,9 +178,6 @@ class IdentityStandIn(Operator):
 
     def adjoint(self, y):
         return y
-
-    def autograd(self):
-        return self, self.adjoint
 
     def default_reconstruction_fn(self):
         return identity_reconstruction

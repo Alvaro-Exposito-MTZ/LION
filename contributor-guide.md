@@ -11,6 +11,8 @@ and as close to plain PyTorch as possible, so that methods are easy to read
 and to change. Before adding a class, check that a function or a parameter
 doesn't do.
 
+- [Before your first pull request](#before-your-first-pull-request)
+- [Code from other projects](#code-from-other-projects)
 - [Setting up](#setting-up)
 - [Imports and dependencies](#imports-and-dependencies)
 - [Names](#names)
@@ -26,6 +28,56 @@ doesn't do.
 - [Docstrings and documentation](#docstrings-and-documentation)
 - [Tests](#tests)
 - [Pull requests](#pull-requests)
+
+## Before your first pull request
+
+We get pull requests written by AI agents for open issues, by people who have
+not used LION. Reviewing them takes longer than fixing the issue. So, until
+you have had a pull request merged in LION:
+
+1. **Use LION.** We take first pull requests from people who use LION for
+   their own research. If you have not used LION and want to send a fix for an
+   open issue anyway, please don't.
+2. **Ask first.** Comment on the issue (or open one) saying what you plan to
+   change and how, and wait for a maintainer to say go ahead. An open issue is
+   not an invitation to send code.
+3. **Run it.** Run the tests for what you change and paste the output in the
+   pull request. Run the GPU tests too (`cuda`, `tigre`, `tomosipo`) when you
+   change CT or GPU code, and check data loading on the real data. If you do
+   not have a GPU or the data, say so in the issue first, so we can agree who
+   tests it.
+4. **Understand it.** You must be able to explain every change and answer
+   review questions yourself.
+
+Fixes to typos and broken links need none of this: just send them.
+
+AI tools are welcome, and we use them too. Say so in the pull request if one
+wrote most of the change. Pull requests that skip these steps are closed
+without review; you can still comment on the issue and start again from
+step 2.
+
+## Code from other projects
+
+These rules are for everyone, however many pull requests you have had merged:
+
+- **Do not copy code from another project into LION** unless its owners have
+  given explicit permission for it to be used in LION. A licence that allows
+  copying is not enough on its own: ask them. Link their permission in the
+  pull request, and say in the code where it came from.
+- **Reading another project's code and rewriting it for LION is copying
+  too**, whether you or an AI agent does it: translating it, renaming it,
+  restructuring it or rewriting the ideas taken from someone's source code.
+- **The exception is the code its authors released with a paper.** A model
+  or method from a paper may be adapted from that code (see [Models](#models)),
+  if its licence is compatible with GPL-3 (MIT, BSD, Apache-2.0, GPL-3); code
+  with no licence needs the authors' permission. The file header names the
+  original authors, the repository and the licence, and keeps the licence's
+  notice, as in `LION/models/learned_regularizer/TDV.py`.
+- **Implementing a method from its paper or the maths is fine**, as is reading
+  a file format from its specification and sample data, and comparing LION's
+  results with another library's output.
+
+Pull requests with copied code are closed.
 
 ## Setting up
 
@@ -44,9 +96,12 @@ doesn't do.
 ## Imports and dependencies
 
 - **LION imports without its backends.** Each is imported only where it is
-  used, through its own module: `LION/utils/tomosipo_import.py` (tomosipo,
-  ts_algorithms), `mrpro_import.py`, `spyrit_import.py`. No module imports one
-  at the top (`pytests/test_imports.py`).
+  used, through `import_optional(module, feature, missing)`
+  (`LION/utils/optional_import.py`), with what it is part of and how to
+  install it (``missing``) written next to that code: TIGRE in
+  `operators/ct/_tigre.py`, tomosipo and ts_algorithms in `_tomosipo.py`,
+  mrpro in `Operator.py`, spyrit in `operators/pcm/`. No module imports one at
+  the top (`pytests/test_imports.py`).
 - A dependency is something LION imports. Packages used only by example
   scripts go in the `examples` extra, only by tests in `tests`.
 - No torchvision: image operations are plain torch
@@ -132,9 +187,17 @@ doesn't do.
   gives (CT: `(1, angles, detectors)`).
 - **`autograd()`** is the operator's author saying it can be differentiated:
   an operator of torch operations returns `(self, self.adjoint)`; one torch
-  can't see into wraps itself in autograd functions (CT: tomosipo's
-  `to_autograd`). The base class raises. Don't wrap an operator outside its
+  can't see into wraps itself in autograd functions (CT: TIGRE's PyTorch
+  bindings, or tomosipo's `to_autograd`). Calling the operator and `adjoint`
+  compute without autograd. The base class raises. Don't wrap an operator outside its
   own folder.
+- **Backends.** An operator that different libraries can compute (CT:
+  TIGRE, the default, or tomosipo) says which in `op.backend`, and its
+  parameters have a `backend`, saved with them, so records say which one made
+  a result and loading uses it again. There is no library-wide setting. Write
+  reconstructions on the operator (`op(x)`, `op.adjoint(y)`), so they work
+  with any backend (CT's SIRT and TV-min); code for one backend lives in its
+  module (`ct/_tigre.py`, `ct/_tomosipo.py`), TIGRE's first.
 - Splitting the measurements (Noise2Inverse, Sparse2Inverse) goes through the
   parameters: `split_count`, `split(indices)`, `split_measurements(y,
   indices)`. A kind that can't be split doesn't define them.
@@ -154,7 +217,9 @@ doesn't do.
 - Models accept a plain `LIONParameter` (`as_model_parameter()`), so a model
   can build another from nested parameters.
 - **A model from a paper follows the paper and the authors' code**; where it
-  deviates, its docstring says so.
+  deviates, its docstring says so. Adapting the authors' code needs a
+  licence compatible with GPL-3 and credit in the file header (see
+  [Code from other projects](#code-from-other-projects)).
 - **Models don't normalise inside `forward()`**: whoever calls them does. The
   normalisation (`set_normalisation()`) is a model parameter, saved with it;
   measurements are scaled by the images' factor.
@@ -286,11 +351,17 @@ doesn't do.
 
 ## Pull requests
 
+- Read [Before your first pull request](#before-your-first-pull-request)
+  if you have not had one merged in LION yet.
+- Fill in the pull request template. Say if an AI agent wrote most of the
+  change, and what you checked yourself.
+- Work on a branch named after the change (`fix/fdk-parker-weights`), not
+  on `main`.
 - One topic per PR, against `main`. Say what changes for existing results,
   and add a line for it to `CHANGELOG.md` under Unreleased.
 - Analysis scripts written to make a decision are removed before merging.
-- Every Python file starts with the licence header (GPL-3, as ASTRA and
-  tomosipo require), with its authors (`pytests/test_licence_headers.py`):
+- Every Python file starts with the licence header (GPL-3, LION's licence),
+  with its authors (`pytests/test_licence_headers.py`):
 
   ```
   # =============================================================================
